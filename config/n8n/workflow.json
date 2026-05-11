@@ -1,0 +1,127 @@
+{
+  "name": "LLM Multi-Factor Daily Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 18 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "Trigger",
+      "name": "Cron Trigger (18:30 SH)",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [
+        260,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "command": "python -m scripts.run_full_pipeline --use-samples"
+      },
+      "id": "DataAgent",
+      "name": "DataAgent (ingest universe/OHLCV/reports)",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "command": "python -c \"from agents import FactorAgent; FactorAgent().run()\""
+      },
+      "id": "FactorAgent",
+      "name": "FactorAgent (compute + neutralize + orthogonalize)",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "command": "python -c \"from agents import BacktestAgent, FactorAgent; bt=BacktestAgent(); panel=FactorAgent().run(); print(bt.run(panel.composite).summary())\""
+      },
+      "id": "BacktestAgent",
+      "name": "BacktestAgent",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        920,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "command": "python -c \"from agents import Orchestrator; print(Orchestrator(use_samples=True).run().report_path)\""
+      },
+      "id": "ReportAgent",
+      "name": "ReportAgent (render Markdown research note)",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        1140,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Cron Trigger (18:30 SH)": {
+      "main": [
+        [
+          {
+            "node": "DataAgent (ingest universe/OHLCV/reports)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DataAgent (ingest universe/OHLCV/reports)": {
+      "main": [
+        [
+          {
+            "node": "FactorAgent (compute + neutralize + orthogonalize)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FactorAgent (compute + neutralize + orthogonalize)": {
+      "main": [
+        [
+          {
+            "node": "BacktestAgent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "BacktestAgent": {
+      "main": [
+        [
+          {
+            "node": "ReportAgent (render Markdown research note)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
