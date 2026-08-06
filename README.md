@@ -1,200 +1,84 @@
-<!--
-README - Chinese (default).  Mirrored English version: README.en.md.
--->
+# S&P 500 Analysis with Graph Neural Networks
 
-# llm-agent-multifactor-cn
+## Introduction
 
-[![CI](https://github.com/Antonio-cccj/llm-agent-multifactor-cn/actions/workflows/ci.yml/badge.svg)](https://github.com/Antonio-cccj/llm-agent-multifactor-cn/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![Last commit](https://img.shields.io/github/last-commit/Antonio-cccj/llm-agent-multifactor-cn)](https://github.com/Antonio-cccj/llm-agent-multifactor-cn/commits/main)
+This repository provides an end-to-end research framework for analyzing cross-sectional and temporal relationships among S&P 500 equities with graph neural networks. Stocks are represented as nodes, while fundamental similarity and GICS sector membership define economically meaningful connections between companies.
 
-> 中文 | [English](README.en.md)
+The project covers constituent collection, five-year market-data retrieval, feature engineering, sparse graph construction, PyTorch Geometric dataset generation, temporal forecasting, stock clustering, trend classification, reinforcement-learning allocation, and model-driven portfolio selection. Its primary purpose is reproducible quantitative research and experimentation rather than live investment advice.
 
-> **基于 LLM Agent + MCP 协议的 A 股多因子选股系统**：22 个量价因子 + 1 个 LLM 文本因子，由 4 个 Agent 协同完成数据 → 因子 → 回测 → 研报的全流程，调度可用 APScheduler 或 n8n。
+## Data Sources and Research Scope
 
----
+The default pipeline retrieves the current constituents table from Wikipedia and downloads five years of daily OHLCV history from Yahoo Finance through `yfinance`. Yahoo symbols are normalized automatically (for example, dots are converted to hyphens), incomplete listings are filtered by coverage, and remaining stocks are aligned to a shared trading calendar.
 
-## 一、项目背景
+Fundamental fields and GICS sectors are used to build a sparse stock graph. For each stock, the graph keeps the strongest fundamental-similarity neighbors and adds a same-sector affinity before symmetrizing the adjacency matrix. The topology can therefore scale to roughly 500 stocks without constructing an unnecessarily dense graph.
 
-传统多因子选股流水线由数据 ETL、因子计算、IC 评估、回测、研报多个模块构成，往往各自为政、跑一次要手动 5 步。本项目把它们打包成 4 个 **可独立运行** 的 Agent，并通过 MCP 协议暴露：
+This setup uses current constituents and consequently has survivorship bias when it is used for historical backtests. Yahoo Finance is also a research data source rather than an institutional point-in-time database. Production research should replace both inputs with point-in-time membership, corporate-action, delisting, and fundamental datasets from a licensed vendor.
 
-- 在 IDE（Claude Desktop / Cursor）里可以一句 “跑一遍组合” 就触发整条流水线
-- 在 n8n / Airflow 中也能挂成日度定时任务
-- 既支持 22 个经典量价因子，也支持把 LLM 抽取的研报情绪作为一个 *独立的、与量价正交的* 因子合成
+## Quick start
 
-## 二、整体架构
+Run the following commands from the repository root:
 
-```mermaid
-flowchart TB
-    subgraph dataLayer [Data Layer]
-        TS[Tushare Pro] --> Ingest
-        AK[akshare] --> Ingest
-        CSV[Sample Generator] --> Ingest
-        Ingest --> DB[(SQLite / PG)]
-    end
-    subgraph llmLayer [LLM Adapter Factory]
-        Factory --> Anth[Anthropic]
-        Factory --> OAI["OpenAI Compat (DeepSeek / Qwen)"]
-        Factory --> GLM[Zhipu GLM]
-        Factory --> Oll[Ollama]
-        Factory --> MK[Mock]
-    end
-    subgraph ragLayer [RAG]
-        Reports --> Embed[BGE-large-zh]
-        Embed --> Chroma[(ChromaDB)]
-    end
-    subgraph agents [Multi-Agent]
-        D[DataAgent] --> F[FactorAgent]
-        F --> B[BacktestAgent]
-        B --> R[ReportAgent]
-        O[Orchestrator] --> D
-        O --> F
-        O --> B
-        O --> R
-    end
-    DB --> agents
-    Chroma --> agents
-    Factory --> agents
-    R --> Out[Markdown Report + Equity Charts]
-    Sched[APScheduler / n8n] --> O
-```
-
-## 三、4-Agent 协同
-
-```mermaid
-sequenceDiagram
-    participant U as User
-    participant O as Orchestrator
-    participant D as DataAgent
-    participant F as FactorAgent
-    participant B as BacktestAgent
-    participant R as ReportAgent
-    participant L as LLM
-    participant V as ChromaDB
-    U->>O: trigger (CLI / MCP / n8n)
-    O->>D: fetch OHLCV + research reports
-    D->>V: upsert embeddings
-    D-->>O: ready
-    O->>F: compute 22 PV + 1 LLM factors
-    F->>L: extract report sentiment
-    F->>F: preprocess + neutralize + orthogonalize + combine
-    F-->>O: composite factor panel
-    O->>B: run quintile + top-N backtest
-    B-->>O: IC / Sharpe / PnL
-    O->>R: write Markdown research note
-    R->>L: generate narrative
-    R-->>O: report.md + equity.csv
-    O-->>U: done
-```
-
-## 四、核心模块
-
-| 类别 | 模块 | 描述 |
-|---|---|---|
-| 量价因子 | `factors/price_volume/` | 22 个：动量/反转/波动/换手/趋势/微结构 |
-| 文本因子 | `factors/text_llm/report_parser.py` | LLM 抽取研报情绪 + 盈利预期 |
-| 文本因子 | `factors/text_llm/sentiment_factor.py` | 按 EW 半衰期合成日频文本因子 |
-| 因子流水线 | `factors/pipeline/preprocess.py` | MAD 缩尾 + 截面 Z-Score |
-| 因子流水线 | `factors/pipeline/neutralize.py` | log 市值 + 行业 OLS 中性化 |
-| 因子流水线 | `factors/pipeline/orthogonalize.py` | 文本因子对量价 Gram-Schmidt 正交化 |
-| 因子流水线 | `factors/pipeline/combine.py` | IC 加权 / 等权 / LightGBM 合成 |
-| 数据 Agent | `agents/data_agent.py` | OHLCV + 研报 ingest，研报上 Chroma |
-| 因子 Agent | `agents/factor_agent.py` | 全因子流水线，落库 factor_panel |
-| 回测 Agent | `agents/backtest_agent.py` | 五分组多空 + Top-N 多空，含成本 |
-| 研报 Agent | `agents/report_agent.py` | Jinja2 模板 + LLM 叙事 |
-| Orchestrator | `agents/orchestrator.py` | 串联 4 个 Agent |
-| MCP Server | `agents/mcp_server.py` | 对接 Claude Desktop / Cursor |
-| 调度 | `scheduler/apscheduler_runner.py` + `config/n8n/workflow.json` | 默认 18:30 SH 跑 |
-
-## 五、22 个量价因子
-
-按类别（详见 [`docs/factor_library.md`](docs/factor_library.md)）：
-
-- **动量 (5)**：`mom_5d`, `mom_20d`, `mom_60d`, `mom_120d`, `mom_252d`
-- **反转 (3)**：`rev_1d`, `rev_5d`, `overnight_ret`
-- **波动率 (3)**：`vol_20d`, `vol_60d`, `parkinson_vol_20d`
-- **流动性 (4)**：`turnover_20d`, `amihud_illiq_20d`, `volvol_20d`, `money_flow_20d`
-- **趋势 (4)**：`macd_diff`, `rsi_14`, `bb_pct_20d`, `maxdd_60d`
-- **微结构 (3)**：`intraday_range_20d`, `gap`, `kurt_20d`
-
-## 六、快速开始
-
-```bash
-git clone https://github.com/Antonio-cccj/llm-agent-multifactor-cn.git
-cd llm-agent-multifactor-cn
-
+```powershell
 python -m venv .venv
-.venv\Scripts\activate
-pip install -e ".[dev]"
-
-cp .env.example .env
-
-# 一行跑完整条流水线（mock LLM + 合成数据）
-python scripts/run_full_pipeline.py --use-samples
-
-# 或者拆开看
-python scripts/init_db.py --use-samples
-python -c "from agents import Orchestrator; print(Orchestrator(use_samples=True).run().backtest_summary)"
-
-# 调度（默认每日 18:30 SH 跑）
-python -m scheduler.apscheduler_runner
+.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python scripts/build_sp500_data.py
+jupyter notebook
 ```
 
-完成后产物在 `reports/output/`：
+The build command writes generated files to `data/SP500/raw/`:
 
-- `report_YYYYMMDD.md` —— 研报 Markdown
-- `equity_quintile.csv` / `equity_topn.csv` —— 净值
-- `ic_timeseries.csv` —— IC 时序
-- `pipeline_summary.json` —— 业绩 + 数据 stats
+- `stocks.csv`: symbol, company, sector, and industry metadata.
+- `fundamentals.csv`: normalized company fundamentals used for graph construction.
+- `values.csv`: balanced daily feature panel indexed by symbol and date.
+- `adj.npy`: symmetric sparse adjacency matrix in the same symbol order.
+- `download_report.json`: source parameters, exclusions, coverage, and graph diagnostics.
+- `fundamentals_cache.json`: resumable cache for fundamental downloads.
 
-## 七、API 申请指引
+Useful command-line options include:
 
-| 服务 | 是否必填 | 申请地址 |
-|---|---|---|
-| Tushare Pro | 否 | <https://tushare.pro> |
-| Anthropic Claude | 否（5 选 1） | <https://console.anthropic.com> |
-| DeepSeek | 否 | <https://platform.deepseek.com> |
-| Zhipu GLM | 否 | <https://open.bigmodel.cn> |
-| Ollama | 否 | <https://ollama.com> |
-
-## 八、目录结构
-
-```
-llm-agent-multifactor-cn/
-├── core/                # 共享底座：config / logger / data / llm / rag
-├── factors/             # 22 量价 + 1 文本 + pipeline
-├── backtest/            # 五分组 + Top-N 引擎，成本，指标
-├── agents/              # Data / Factor / Backtest / Report / Orchestrator / MCP
-├── scheduler/           # APScheduler 入口
-├── config/n8n/          # n8n 工作流 JSON
-├── scripts/             # CLI
-├── tests/               # pytest
-├── notebooks/           # 4 个 Notebook
-├── docs/                # methodology / factor_library / mcp_usage / results
-├── pyproject.toml
-└── .env.example
+```powershell
+python scripts/build_sp500_data.py --period 5y --min-coverage 0.95 --top-k 12
+python scripts/build_sp500_data.py --help
 ```
 
-## 九、Roadmap
+## Notebook workflow
 
-- [x] Phase 0–6：脚手架、底座、因子库、Multi-Agent、测试、CI
-- [x] Phase 7：双语 README + Notebooks + docs
-- [ ] 真实 Tushare 财务报表 + 巨潮研报爬虫
-- [ ] LightGBM 因子合成默认开启
-- [ ] Web UI：Streamlit 实时可视化
+The notebooks are designed to be run in numerical order:
 
-## 十、引用
+1. `1-data_collection_and_preprocessing.ipynb` - build and inspect the S&P 500 research dataset.
+2. `2-graph_creation.ipynb` - construct and visualize the sparse stock graph.
+3. `3-torch_geometric_dataset.ipynb` - create temporal PyTorch Geometric samples.
+4. `4-temporal_gnn_models.ipynb` - implement T-GCN and A3T-GCN models.
+5. `5-stock_prices_forecasting.ipynb` - forecast stock features with temporal GNNs.
+6. `6-stocks_clustering.ipynb` - cluster stocks with a temporal graph autoencoder.
+7. `7-sp500_weights_optimization_via_drl.ipynb` - optimize portfolio weights with deep reinforcement learning.
+8. `8-stock_trend_classification.ipynb` - classify future up/down trends with a temporal GNN.
+9. `9-optimal_portfolio_selection.ipynb` - form portfolios from model probabilities.
 
-```bibtex
-@software{chu2026lam,
-  author    = {Chu, Jun},
-  title     = {llm-agent-multifactor-cn: A multi-agent LLM-powered multi-factor stock selection system for A-share},
-  year      = {2026},
-  url       = {https://github.com/Antonio-cccj/llm-agent-multifactor-cn}
-}
+Pretrained weights from the smaller upstream universe are intentionally not reused because their tensor dimensions and learned topology are incompatible with this universe. Train the classification notebook before running the final portfolio-selection workflow; checkpoint guidance is in `notebooks/models/saved_models/README.md`.
+
+## Validation
+
+Run the automated checks from the repository root:
+
+```powershell
+python -m pytest -q
 ```
 
-## 十一、License
+The tests cover constituent normalization, price alignment, retry and cache behavior, sparse-graph invariants, PyTorch Geometric sample generation, and notebook migration checks.
 
-[MIT License](LICENSE) © 2026 [Antonio-cccj](https://github.com/Antonio-cccj) (Jun Chu)
+## References
+
+- Zhao et al., *Temporal Graph Neural Networks for Traffic Forecasting*, 2018, [arXiv:1811.05320](https://arxiv.org/abs/1811.05320).
+- Zhu et al., *A3T-GCN: Attention Temporal Graph Convolutional Network for Traffic Forecasting*, 2021, [arXiv:2006.11583](https://arxiv.org/abs/2006.11583).
+- Li et al., *Diffusion Convolutional Recurrent Neural Network: Data-Driven Traffic Forecasting*, 2017, [arXiv:1707.01926](https://arxiv.org/abs/1707.01926).
+- Pacreau, Lezmi, and Xu, *Graph Neural Networks for Asset Management*, 2021, [SSRN 3976168](https://ssrn.com/abstract=3976168).
+
+## Acknowledgements
+
+This repository is an S&P 500 adaptation of Timothe Watteau's original [Graph Neural Networks equity-analysis project](https://github.com/timothewt/SP100AnalysisWithGNNs). The migration adds a larger research universe, a resilient data pipeline, sparse graph construction, revised PyTorch Geometric datasets, updated notebooks, and automated validation.
+
+## License
+
+This project is licensed under the MIT License.

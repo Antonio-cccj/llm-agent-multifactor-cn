@@ -1,0 +1,16 @@
+* text=auto
+
+*.py text eol=lf
+*.md text eol=lf
+*.ipynb text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.npy binary
+*.pt binary
+
+docs/superpowers/ export-ignore
+.pytest_cache/ export-ignore
+.worktrees/ export-ignore
+.idea/ export-ignore
+.venv/ export-ignore
